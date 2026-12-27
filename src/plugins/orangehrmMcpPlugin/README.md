@@ -76,7 +76,9 @@ with 28 skills, bridged into `.claude/skills/` by `.agents/SETUP.md`. That bridg
 | Generic router | `Tool/Rest/{RouteMap,RestRoute,GenericTool,GenericToolFactory,OpenApiLoader}.php` | one tool per REST operation, **430 operations** across **153 API classes**, names derived from method + path |
 | Discovery meta-tool | `Method/DiscoverToolsHandler.php` | ranked keyword search over the catalog, filtered by the same gate as `tools/list` |
 | Product exclusions | `Tool/RestrictedApis.php` | the one code-level block, for security: credential, authentication, purge and password areas, plus user writes. Everything else is decided by rows in the permission table (4.18) |
-| Access policy | `Service/McpConfigPolicy.php`, `Api/McpConfigAPI.php`, `pages/mcpConfig/McpConfig.vue` | who may connect, and the four verb switches |
+| Access policy | `Service/McpConfigPolicy.php`, `Api/McpConfigAPI.php`, `pages/mcpConfig/McpConfig.vue` | who may connect (at least one role while enabled), and the verb switches; only Read is served (4.19) |
+| Data groups | `Tool/ToolGroups.php`, `Service/ToolGroupPolicy.php` | 25 groups that own a kind of data wherever it appears: off strips its fields, refuses its params, screens and report filters. The screen's "Data Access" section (4.19, [`docs/TOOL-GROUPS.md`](docs/TOOL-GROUPS.md)) |
+| Read-only lock | `Tool/ApiVerb.php`, `Tool/ToolPolicyGate.php` | no write tool is built, and the gate refuses any verb but read whatever the database says (4.19) |
 | Per-API permissions | `ohrm_mcp_api_permission`, `Tool/{ApiPermissionDefaults,ApiSensitivity,ApiVerb,ApiCatalog}.php`, `Dao/McpApiPermissionDao.php` | the grid: which verbs MCP may use against each API class. 153 rows shipped of 190 routable classes (4.17, 4.18) |
 
 **Not started:** write discipline with propose/confirm (Epic 3), resources
@@ -279,8 +281,24 @@ can promise the feature works.
 > and serves that document. Measured with Claude Code 2.1.347 against a subpath
 > install with nothing on the host root: it requested the three URLs in that order
 > and sign-in completed. claude.ai is not yet measured. The text below is kept as the
-> record of the original finding; host-root rules now matter only for clients older
-> than that specification (`docs/WEB-SERVER-AND-CLIENT-SETUP.md`, section 8).
+> record of the original finding; host-root rules now matter for clients older
+> than that specification (`docs/WEB-SERVER-AND-CLIENT-SETUP.md`, section 8), and for
+> the case below.
+>
+> **Corrected 2026-12-18: the fix covers the second hop only.** A client first has to
+> learn which issuer protects the MCP URL. It learns that from the `resource_metadata`
+> pointer on the 401, which it sees only if it connects before it starts sign-in.
+> Observed with Claude Code 2.1.352 and the plugin: after the MCP URL was changed to a
+> second instance, `/mcp` sign-in started with no connection attempt in the log. The
+> client took the bare host as the issuer and opened `https://<host>/authorize`, which
+> is 404. Restarting Claude Code did not help: the log again shows no connection
+> attempt, and the wrong issuer came back from the client's cache. The same client
+> reached `<app>/oauth2/authorize` on the first instance, which it had connected to in
+> an earlier session. The server's replies were identical on both instances. Why the
+> client does not connect first is not established, and no client-side workaround is
+> confirmed. A host-root rule for
+> `/.well-known/oauth-protected-resource/<app path>/api/mcp` would remove the
+> dependency and is not written or tested yet.
 >
 > A second, separate cause of the same symptom was found the same day: the root
 > `.htaccess` answered 404 for any path containing `/.`, which included
@@ -624,6 +642,11 @@ work becomes irrelevant for that product.
 
 ### 4.17 Per-API permissions and the four verb switches — decision D8 (2026-09-14)
 
+> **Superseded in part, 2026-12-27.** This release serves reads only: no write
+> tool is built and the gate refuses every other verb, so "one checkbox away"
+> below no longer holds. The screen now switches **data groups**, not single
+> classes; the per-class rows remain underneath. See 4.19.
+
 Replaces the per-tool-name enable list (`mcp.config.enabled_tools`) that shipped in
 `24684bea4`. That list worked while the default set was 53 names and fell apart at
 490: an administrator cannot review a screen of hundreds of checkboxes, and a name-keyed
@@ -758,6 +781,62 @@ classes and 65 read tools — `Organization` was the one default that went.
 decision rather than assumed: `Leave\Api\ValidationLeaveEntitlementValueAPI`
 and the `…Allowed…` dropdown helpers in PIM, Recruitment, Performance and
 Admin (13 tools between them).
+
+### 4.19 Data groups, read-only, and what limits a connection (2026-12-27)
+
+On branch `mcp-token-scope`, PR #1978. Commits `4af99cc4a`, `7ec1109e0`, `b25a36428`.
+
+**Data groups.** Turning off one API class did not hide its data: supervisors,
+job, comments and termination status came back from other classes. The 107 read
+tools in PIM, Leave, Attendance and Time were inventoried and regrouped by the
+data they return. A group that is off has its classes refused, its fields
+stripped from other tools' responses, its filter and sort params refused, its PIM
+screens refused, and its PIM report columns removed (a saved report that filters
+on it is refused). Bank details and SSN/SIN are sub-groups, off until enabled.
+Groups containing a sensitive class ship off. Inventory, decisions, files and
+residual leaks: [`docs/TOOL-GROUPS.md`](docs/TOOL-GROUPS.md).
+
+**Read-only.** `ApiVerb::supported()` is `[read]`. `GenericToolFactory` skips
+every other verb, and `ToolPolicyGate` refuses it too, so a stray switch or row in
+the database cannot make MCP writable. Adding a verb to `supported()` lifts both;
+`ToolPolicyGateTest::testWritesAreRefusedWhateverTheConfigurationSays` changes with it.
+
+**At least one role.** `McpConfigAPI::update()` refuses MCP enabled with an empty
+role list (it locked everyone out while reading "on"); the screen warns and
+blocks the save. The connect refusal hint no longer mentions per-user access.
+
+**OAuth client screen.** The switch is labelled "AI Assistant Client", sits under
+Confidential Client, and a hint explains the read-only `mcp:read` scope
+(`admin.ai_assistant_client_hint`, V5_10_0). Instances already upgraded to an
+earlier 5.10 build keep the old label until reinstalled.
+
+**Token confinement.** A token issued to an AI-assistant client can only be used
+on `/api/mcp`:
+
+- An assistant client must request `mcp:read`, and any other client is refused it
+  (`ScopePolicy::refusesClient`); a refresh cannot drop it (`preserveOnRefresh`).
+- `OAuthSubscriber` refuses an `mcp:read` token on every other path with
+  `403 insufficient_scope`: REST reads, web pages, `/oauth2/authorize`, the MCP
+  config API. Only paths ending in `/api/mcp` pass; the only other such route is
+  the public protected-resource metadata document.
+- A token-authenticated request invalidates its session on the response, so no
+  cookie comes out of it.
+- On `/api/mcp` each request re-checks MCP on, role allowed, client enabled and
+  marked assistant, account active, employee not terminated; then the read-only
+  gate, data groups and the caller's RBAC.
+
+**Account and configuration changes.**
+
+| Change | Effect on the connection |
+|---|---|
+| Password changed (own, by an admin, reset, enforced change) | all the user's tokens revoked (`UserService::saveUser`); a rehash on login revokes nothing |
+| Account disabled or deleted | tokens revoked; a disabled account is also refused on use |
+| Employee terminated | tokens of all their accounts revoked (`TokenRevocationSubscriber`); refused on use |
+| Role changed | nothing revoked; the role is read on every request, so an unticked role is refused next call |
+| MCP off, role unticked, client disabled or unmarked | nothing revoked; refused on the next call |
+| Data group or switch changed | next call uses the new settings; `listChanged` is false, so new tools appear only after the assistant reconnects |
+
+Access tokens last 30 minutes by default.
 
 ## 5. Development plan
 

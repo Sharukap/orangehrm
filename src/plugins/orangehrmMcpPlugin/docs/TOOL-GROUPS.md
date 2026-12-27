@@ -1,7 +1,10 @@
 # MCP tool groups: inventory and proposal
 
-Status: **proposal, decisions recorded below**, not implemented. Written 2026-12-21 from a code read of every
-GET tool in the four served modules (PIM, Leave, Attendance, Time).
+Status: **implemented** on branch `mcp-token-scope` (PR #1978), commit `4af99cc4a`,
+2026-12-27. Written 2026-12-21 from a code read of every GET tool in the four served
+modules (PIM, Leave, Attendance, Time); the decisions below are the ones built.
+See [How it is built](#how-it-is-built) for the files and
+[Related access rules](#related-access-rules) for what else limits a connection.
 
 ## The problem
 
@@ -73,7 +76,7 @@ Classes with no row (validation oracles, `OptionalFieldAPI`,
    - attachment descriptions;
    - custom field values.
 
-## Proposed groups
+## Groups
 
 Each group **owns**:
 - **classes** — turning the group off removes those tools (the current gate, unchanged);
@@ -202,18 +205,55 @@ Stripping these would break the feature the tool exists for:
 The screen should say this plainly: **groups control what the assistant is
 offered; the user's role permissions remain the data boundary.**
 
-## Where enforcement would live
+## How it is built
 
-- **Classes:** `ToolPolicyGate` unchanged; a group writes its class rows.
-- **Params:** one input-schema filter in the tool factory plus a dispatch-time
-  reject in `RestDispatcher`. The shared sort list means one map covers four classes.
-- **Fields:** one post-response filter in `RestDispatcher`, keyed by API class + model.
-  It runs after RBAC, so it can only narrow.
-- **Screens:** a constraint on `screen` for EmployeeAttachmentAPI and
-  EmployeeCustomFieldAPI; the display-group check for PimReportDataAPI.
-- **Guard test:** walk every model a served class can return and fail on any
-  attribute not assigned to a group or to the identity baseline. Without it, a
-  new field is exposed silently.
+| Piece | File | What it does |
+|---|---|---|
+| Group definitions | `Tool/ToolGroups.php` | 25 groups. Each lists the classes, response fields, params, sort prefixes, PIM screens, report column aliases and report filter fields it owns, plus `parent` and `sensitive` |
+| Enforcement | `Service/ToolGroupPolicy.php` | `assertArguments()` refuses an off group's params, sort fields, screens, and saved reports that filter on it; `filterPayload()` strips its fields, custom fields, report columns and headers; `filterInputSchema()` drops its params from `tools/list` |
+| Wiring | `Tool/RestDispatcher.php`, `Method/ToolsListHandler.php`, `config/McpPluginConfiguration.php` | the dispatcher checks arguments after the permission gate and filters every 2xx response; `tools/list` filters each schema |
+| Screen data | `Tool/ApiCatalog.php` (`getGroupedByDataGroup`), `Api/McpConfigAPI.php` | modules → groups → endpoints; `subGroups` saved alongside the permission rows and recorded in the config-change audit |
+| Screen | `client/.../mcpConfig/McpConfig.vue` | "Data Access": one row per group with Sensitive / Partly on badges and "Show N tools"; Bank details and Government IDs as sub-rows |
+| Tests | `test/Service/ToolGroupPolicyTest.php` | 19 tests: argument refusals, field and report stripping, schema filtering, sub-group rules |
+
+Rules as built:
+
+- **A group is on** when any of its classes has read enabled. Ticking a group
+  writes every class row in it; an untouched "Partly on" group is left as it is
+  on save. Ticking Timesheets also ticks Projects & customers.
+- **Sub-groups** (Bank details, Government IDs) own no classes. Their switches are
+  `hs_hr_config` keys `mcp.config.group.<key>`, absent means off, and a sub-group
+  counts as on only while its parent is on. No migration was needed.
+- **Refusals** are `INVALID_PARAMS` with category `AUTHORIZATION` and name the
+  group to turn on: `... the "<label>" data group is turned off for MCP on this
+  instance`.
+- **Stripping runs after the caller's own permission check**, so it can only
+  narrow what they would see in the web UI.
+- **Not built yet:** the guard test that walks every model a served class can
+  return and fails on any attribute owned by no group. Until it exists, a field
+  added to a shared model is returned by default.
+
+## Related access rules
+
+Built alongside the groups; recorded here because they answer the same
+question, "what can an assistant reach".
+
+- **Read-only.** `ApiVerb::supported()` is `[read]`. The tool factory builds no
+  write tool, and since `b25a36428` `ToolPolicyGate` also refuses any other verb
+  whatever a switch or row in the database says ("MCP is read-only on this
+  release"). The `mcp:read` hint on the OAuth client screen is accurate for that
+  reason.
+- **At least one role.** The config API refuses to save MCP as enabled with no
+  user role allowed, and the screen warns as soon as the last role is unticked.
+- **Token confinement.** A token issued to an AI-assistant client always carries
+  `mcp:read` and is refused with `403 insufficient_scope` on every path except
+  `/api/mcp`, REST reads included. A token-authenticated request leaves no
+  session behind. Details in the README, section 4.19.
+- **Changing the configuration.** Every call is checked against the current
+  settings, so turning a group off takes effect on the next call. The server
+  declares `listChanged: false`, so a connected assistant keeps its old tool list:
+  removed tools are refused when called, and newly enabled tools appear only after
+  the assistant reconnects. Data already returned stays in the conversation.
 
 ## Findings in the REST layer itself (outside MCP, affect the web UI too)
 
