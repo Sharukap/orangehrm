@@ -142,12 +142,40 @@ class ToolPolicyGateTest extends TestCase
         );
         $this->assertTrue($off->isBlockedByVerbSwitch($this->genericTool('DELETE')));
 
-        $on = new ToolPolicyGate(
-            $this->policy([ApiVerb::READ => true, ApiVerb::DELETE => true]),
-            $rows
+    }
+
+    /**
+     * Writes are not served on this release, so a write tool is refused even
+     * with its switch and its row both on: a stray database value must not make
+     * MCP writable. When a write verb joins ApiVerb::supported(), this test
+     * changes with it.
+     */
+    public function testWritesAreRefusedWhateverTheConfigurationSays(): void
+    {
+        $gate = new ToolPolicyGate(
+            $this->policy([
+                ApiVerb::READ => true,
+                ApiVerb::CREATE => true,
+                ApiVerb::UPDATE => true,
+                ApiVerb::DELETE => true,
+            ]),
+            $this->permissions([
+                self::LOCATION_API => $this->row([
+                    ApiVerb::READ => true,
+                    ApiVerb::CREATE => true,
+                    ApiVerb::UPDATE => true,
+                    ApiVerb::DELETE => true,
+                ]),
+            ])
         );
-        $this->assertTrue($on->isAllowed($this->genericTool('DELETE')));
-        $this->assertFalse($on->isBlockedByVerbSwitch($this->genericTool('DELETE')));
+
+        $this->assertTrue($gate->isAllowed($this->genericTool('GET')));
+        foreach (['POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+            $tool = $this->genericTool($method);
+            $this->assertFalse($gate->isAllowed($tool), $method . ' must be refused');
+            $this->assertTrue($gate->isBlockedByVerbSwitch($tool), $method . ' gets the read-only error');
+            $this->assertStringContainsString('read-only', $gate->refusalReason($tool));
+        }
     }
 
     /**
@@ -193,12 +221,12 @@ class ToolPolicyGateTest extends TestCase
         );
 
         $restricted = new ToolPolicyGate(
-            $this->policy([ApiVerb::UPDATE => true]),
+            $this->policy([ApiVerb::READ => true]),
             $this->permissions([])
         );
         $this->assertStringContainsString(
-            'read-only through MCP',
-            $restricted->refusalReason($this->genericTool('PUT', 'OrangeHRM\\Admin\\Api\\UserAPI'))
+            'not available through MCP',
+            $restricted->refusalReason($this->genericTool('GET', 'OrangeHRM\\Admin\\Api\\EmailConfigurationAPI'))
         );
     }
 }

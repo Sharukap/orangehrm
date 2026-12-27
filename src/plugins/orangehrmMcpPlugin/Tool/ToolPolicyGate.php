@@ -26,7 +26,9 @@ use OrangeHRM\Mcp\Service\McpApiPermissionService;
  * Whether the administrator's configuration permits a given tool.
  *
  * Three gates, checked in escalating order of specificity, and a tool must pass
- * all three:
+ * all three. Before them, a verb this release does not serve (ApiVerb::supported,
+ * reads only for now) is refused outright, so MCP stays read-only even if a write
+ * switch or row is set in the database:
  *
  *  1. **Product exclusion** (RestrictedApis). Areas that are never reachable
  *     through MCP whatever anyone configures. Code, not data, so no tenant can
@@ -63,6 +65,9 @@ class ToolPolicyGate
         $method = $tool->getVerb();
         $verb = ApiVerb::fromMethod($method);
 
+        if (!ApiVerb::isSupported($verb)) {
+            return false;
+        }
         if (!RestrictedApis::isAllowed($apiClass, $method)) {
             return false;
         }
@@ -85,6 +90,9 @@ class ToolPolicyGate
         $method = $tool->getVerb();
         $verb = ApiVerb::fromMethod($method);
 
+        if (!ApiVerb::isSupported($verb)) {
+            return sprintf('MCP is read-only on this release: %s operations are not available', $verb);
+        }
         if (!RestrictedApis::isAllowed($apiClass, $method)) {
             return RestrictedApis::refusalReason($apiClass, $method);
         }
@@ -105,6 +113,7 @@ class ToolPolicyGate
     public function isBlockedByVerbSwitch(ToolInterface $tool): bool
     {
         $verb = ApiVerb::fromMethod($tool->getVerb());
-        return ApiVerb::isWrite($verb) && !$this->policy->isVerbEnabled($verb);
+        return ApiVerb::isWrite($verb)
+            && (!ApiVerb::isSupported($verb) || !$this->policy->isVerbEnabled($verb));
     }
 }

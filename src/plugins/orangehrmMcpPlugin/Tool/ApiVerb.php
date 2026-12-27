@@ -68,6 +68,16 @@ final class ApiVerb
     }
 
     /**
+     * Whether this release serves the verb at all. Checked by the policy gate as
+     * well as the tool factory, so a write tool that reaches the gate by another
+     * route is still refused whatever a switch or row in the database says.
+     */
+    public static function isSupported(string $verb): bool
+    {
+        return in_array($verb, self::supported(), true);
+    }
+
+    /**
      * Human label for a verb, for the configuration screen.
      */
     public static function label(string $verb): string
