@@ -21,6 +21,7 @@ namespace OrangeHRM\Mcp\Method;
 
 use OrangeHRM\Mcp\JsonRpc\Envelope;
 use OrangeHRM\Mcp\Service\McpApiPermissionService;
+use OrangeHRM\Mcp\Service\ToolGroupPolicy;
 use OrangeHRM\Mcp\Tool\ApiSensitivity;
 use OrangeHRM\Mcp\Tool\RestDispatcher;
 use OrangeHRM\Mcp\Tool\ToolInterface;
@@ -55,13 +56,17 @@ class ToolsListHandler implements MethodHandlerInterface
 
     private ?DiscoverToolsHandler $discovery;
 
+    private ?ToolGroupPolicy $groups;
+
     public function __construct(
         ToolRegistry $registry,
         RestDispatcher $dispatcher,
         ToolPolicyGate $gate,
         McpApiPermissionService $permissions,
-        ?DiscoverToolsHandler $discovery = null
+        ?DiscoverToolsHandler $discovery = null,
+        ?ToolGroupPolicy $groups = null
     ) {
+        $this->groups = $groups;
         $this->registry = $registry;
         $this->dispatcher = $dispatcher;
         $this->gate = $gate;
@@ -124,7 +129,11 @@ class ToolsListHandler implements MethodHandlerInterface
         $described = [
             'name' => $tool->getName(),
             'description' => $tool->getDescription(),
-            'inputSchema' => $tool->getInputSchema(),
+            // A filter whose data group is off is not advertised; dispatch
+            // refuses it regardless.
+            'inputSchema' => $this->groups !== null
+                ? $this->groups->filterInputSchema($tool->getInputSchema())
+                : $tool->getInputSchema(),
             // MCP tool annotations. Hints for the client, never a security
             // boundary -- the server enforces the same facts itself in
             // tools/call. A client uses them to decide what to surface for

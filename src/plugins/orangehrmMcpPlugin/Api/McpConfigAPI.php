@@ -40,6 +40,8 @@ use OrangeHRM\Mcp\Service\McpHealthCheck;
 use OrangeHRM\Mcp\Tool\ApiCatalog;
 use OrangeHRM\Mcp\Tool\ApiSensitivity;
 use OrangeHRM\Mcp\Tool\ApiVerb;
+use OrangeHRM\Mcp\Tool\ToolGroups;
+use OrangeHRM\Mcp\Service\ToolGroupPolicy;
 use OrangeHRM\Mcp\Traits\Service\McpConfigPolicyTrait;
 use OrangeHRM\Mcp\Traits\Service\McpApiPermissionServiceTrait;
 use OrangeHRM\Mcp\Traits\Service\McpOperatorLoggerTrait;
@@ -67,6 +69,7 @@ class McpConfigAPI extends Endpoint implements ResourceEndpoint
     public const PARAMETER_VERBS = 'verbs';
     public const PARAMETER_ALLOWED_ROLE_IDS = 'allowedRoleIds';
     public const PARAMETER_API_PERMISSIONS = 'apiPermissions';
+    public const PARAMETER_SUB_GROUPS = 'subGroups';
 
     /**
      * @inheritDoc
@@ -98,6 +101,10 @@ class McpConfigAPI extends Endpoint implements ResourceEndpoint
             // The grid, grouped so 190 rows arrive as 14 sections rather than
             // one list nobody will read.
             'modules' => $catalog->getGroupedByModule($permissionMap),
+            // The same rows by kind of data, which is what the screen shows.
+            // Switching a group writes every row in it (apiPermissions), so
+            // the grid and the groups never disagree after a save.
+            'dataGroups' => $catalog->getGroupedByDataGroup($permissionMap, $this->getSubGroupSwitches()),
             'counts' => $catalog->getCounts($permissionMap),
             'sensitivityLevels' => array_map(
                 static function (int $level): array {
@@ -131,6 +138,21 @@ class McpConfigAPI extends Endpoint implements ResourceEndpoint
         $policy = $this->getMcpConfigPolicy();
         $connection = $this->getEntityManager()->getConnection();
         $before = $this->currentSettings();
+
+        // Enabled with no role allowed locks everyone out while the screen still
+        // reads "on". Turning MCP off is the master switch's job, so refuse the
+        // combination before anything is written.
+        $enabling = $this->getRequestParams()->getBoolean(RequestParams::PARAM_TYPE_BODY, self::PARAMETER_ENABLED);
+        $requestedRoles = $this->getRequestParams()->getArrayOrNull(
+            RequestParams::PARAM_TYPE_BODY,
+            self::PARAMETER_ALLOWED_ROLE_IDS
+        );
+        $effectiveRoles = $requestedRoles ?? $policy->getAllowedRoleIds();
+        if ($enabling && $effectiveRoles === []) {
+            throw $this->getBadRequestException(
+                'Select at least one user role, or turn MCP off to stop everyone using it'
+            );
+        }
 
         // The save and its record commit together: a change that cannot be
         // recorded is rolled back rather than left unexplained (M-09, M-10).
@@ -166,6 +188,7 @@ class McpConfigAPI extends Endpoint implements ResourceEndpoint
             }
 
             $toolChanges = $this->saveApiPermissions();
+            $this->saveSubGroups();
 
             $after = $this->currentSettings();
             $changedSettings = McpConfigChange::changedSettings($before, $after);
@@ -211,7 +234,42 @@ class McpConfigAPI extends Endpoint implements ResourceEndpoint
             'enabled' => $policy->isEnabled(),
             'verbs' => $policy->getVerbSwitches(),
             'allowed_role_ids' => $policy->getAllowedRoleIds(),
+            'sub_groups' => $this->getSubGroupSwitches(),
         ];
+    }
+
+    /**
+     * @return array<string,bool>
+     */
+    private function getSubGroupSwitches(): array
+    {
+        $groups = new ToolGroupPolicy($this->getMcpApiPermissionService());
+        $switches = [];
+        foreach (ToolGroups::subGroupKeys() as $key) {
+            $switches[$key] = $groups->getSubGroupSwitch($key);
+        }
+        return $switches;
+    }
+
+    /**
+     * Sent as {groupKey: bool}. Unknown keys are ignored; an absent key is left
+     * as it was, like every other setting on this screen.
+     */
+    private function saveSubGroups(): void
+    {
+        $switches = $this->getRequestParams()->getArrayOrNull(
+            RequestParams::PARAM_TYPE_BODY,
+            self::PARAMETER_SUB_GROUPS
+        );
+        if ($switches === null) {
+            return;
+        }
+        $groups = new ToolGroupPolicy($this->getMcpApiPermissionService());
+        foreach (ToolGroups::subGroupKeys() as $key) {
+            if (array_key_exists($key, $switches)) {
+                $groups->setSubGroupSwitch($key, (bool) $switches[$key]);
+            }
+        }
     }
 
     /**
@@ -272,6 +330,9 @@ class McpConfigAPI extends Endpoint implements ResourceEndpoint
             ),
             $this->getValidationDecorator()->notRequiredParamRule(
                 new ParamRule(self::PARAMETER_API_PERMISSIONS, new Rule(Rules::ARRAY_TYPE))
+            ),
+            $this->getValidationDecorator()->notRequiredParamRule(
+                new ParamRule(self::PARAMETER_SUB_GROUPS, new Rule(Rules::ARRAY_TYPE))
             ),
         );
     }

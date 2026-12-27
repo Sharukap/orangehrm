@@ -218,6 +218,82 @@ class ApiCatalog
     }
 
     /**
+     * The screen's view model by data group: modules in reading order, each
+     * holding its groups (ToolGroups), each holding its API rows.
+     *
+     * A row no group claims is not dropped -- that would hide an endpoint an
+     * administrator could otherwise switch -- it lands in an "Other" group of its
+     * module. Sub-groups own no rows and carry their own stored switch instead.
+     *
+     * @param array<string,array<string,mixed>> $permissionMap
+     * @param array<string,bool> $subGroupSwitches stored switch per sub-group key
+     * @return array<int,array<string,mixed>>
+     */
+    public function getGroupedByDataGroup(array $permissionMap, array $subGroupSwitches): array
+    {
+        $owners = ToolGroups::classOwners();
+        $definitions = ToolGroups::all();
+        $modules = [];
+
+        foreach ($this->getGroupedByModule($permissionMap) as $module) {
+            $groups = [];
+            foreach ($definitions as $key => $definition) {
+                if ($definition['module'] === $module['module']) {
+                    $groups[$key] = $this->newGroup($key, $definition);
+                }
+            }
+            foreach ($module['apis'] as $api) {
+                $key = $owners[$api['apiName']] ?? ('other_' . $module['module']);
+                if (!isset($groups[$key])) {
+                    $groups[$key] = $this->newGroup($key, $definitions[$key] ?? [
+                        'label' => 'Other',
+                        'description' => 'Endpoints not yet assigned to a data group.',
+                    ]);
+                }
+                $groups[$key]['apis'][] = $api;
+                if ($api['sensitivity'] >= ApiSensitivity::SENSITIVE) {
+                    $groups[$key]['sensitive'] = true;
+                }
+            }
+
+            $out = [];
+            foreach ($groups as $key => $group) {
+                if ($group['parent'] !== null) {
+                    $group['switch'] = !empty($subGroupSwitches[$key]);
+                    $out[] = $group;
+                } elseif ($group['apis'] !== []) {
+                    $out[] = $group;
+                }
+            }
+            // A sub-group whose parent has no rows on this build has nothing to refine.
+            $present = array_column($out, 'key');
+            $out = array_values(array_filter($out, static function (array $group) use ($present): bool {
+                return $group['parent'] === null || in_array($group['parent'], $present, true);
+            }));
+
+            $modules[] = ['module' => $module['module'], 'label' => $module['label'], 'groups' => $out];
+        }
+
+        return $modules;
+    }
+
+    /**
+     * @param array<string,mixed> $definition
+     * @return array<string,mixed>
+     */
+    private function newGroup(string $key, array $definition): array
+    {
+        return [
+            'key' => $key,
+            'label' => $definition['label'],
+            'description' => $definition['description'] ?? '',
+            'parent' => $definition['parent'] ?? null,
+            'sensitive' => !empty($definition['sensitive']),
+            'apis' => [],
+        ];
+    }
+
+    /**
      * How many tools each verb would contribute if every class were enabled,
      * against how many are enabled now. Lets the screen say "65 of 430" rather
      * than leaving an administrator to count checkboxes.

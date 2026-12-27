@@ -124,6 +124,14 @@
             </oxd-grid-item>
           </oxd-grid>
         </oxd-form-row>
+        <oxd-form-row v-if="config.enabled && noRoleSelected">
+          <oxd-alert
+            type="warn"
+            :show="true"
+            message="No one can use MCP until at least one user role is
+              selected. To stop everyone using it, turn MCP off instead."
+          ></oxd-alert>
+        </oxd-form-row>
 
         <oxd-divider />
 
@@ -148,8 +156,8 @@
             type="error"
             :show="true"
             message="Records the assistant removes cannot be recovered.
-              Deletion is limited to the APIs you enable under Advanced
-              Permission."
+              Deletion is limited to the data groups you enable under Data
+              Access."
           ></oxd-alert>
         </oxd-form-row>
         <oxd-form-row v-else-if="warnedVerbEnabled">
@@ -172,9 +180,7 @@
             class="orangehrm-mcp-advanced__header"
             @click="showAdvanced = !showAdvanced"
           >
-            <span class="orangehrm-mcp-advanced__title">
-              Advanced Permission
-            </span>
+            <span class="orangehrm-mcp-advanced__title"> Data Access </span>
             <span class="orangehrm-mcp-advanced__summary">
               <span
                 v-for="verb in verbs"
@@ -207,35 +213,41 @@
               ></oxd-alert>
             </oxd-form-row>
 
+            <oxd-text tag="p" class="orangehrm-mcp-groups-note">
+              Each group controls a kind of data wherever it appears. Turning a
+              group off removes its tools, removes its fields from other tools'
+              answers, and refuses filters and sorting that would reveal it.
+              Names, employee IDs and past-employee status are not part of any
+              group. The signed-in person's own role permissions still apply on
+              top of everything here.
+            </oxd-text>
+
             <div
-              v-for="group in modules"
-              :key="group.module"
+              v-for="mod in dataGroups"
+              :key="mod.module"
               class="orangehrm-mcp-module"
             >
               <div
                 class="orangehrm-mcp-module__header"
-                @click="toggleModule(group.module)"
+                @click="toggleModule(mod.module)"
               >
                 <span class="orangehrm-mcp-module__title">
-                  {{ group.label }}
+                  {{ mod.label }}
                   <span class="orangehrm-mcp-module__count">
-                    {{ enabledInGroup(group) }} of
-                    {{ group.apis.length }} enabled
+                    {{ enabledGroupsIn(mod) }} of {{ mod.groups.length }} groups
+                    on
                   </span>
                 </span>
                 <span class="orangehrm-mcp-module__actions">
                   <span class="orangehrm-mcp-module__chevron">
-                    {{ isExpanded(group.module) ? '−' : '+' }}
+                    {{ isExpanded(mod.module) ? '−' : '+' }}
                   </span>
                 </span>
               </div>
 
-              <div
-                v-show="isExpanded(group.module)"
-                class="orangehrm-mcp-table"
-              >
+              <div v-show="isExpanded(mod.module)" class="orangehrm-mcp-table">
                 <div class="orangehrm-mcp-row orangehrm-mcp-row--head">
-                  <span class="orangehrm-mcp-row__api">API</span>
+                  <span class="orangehrm-mcp-row__api">Data group</span>
                   <span
                     v-for="verb in verbs"
                     :key="verb.key"
@@ -247,47 +259,86 @@
                 </div>
 
                 <div
-                  v-for="api in group.apis"
-                  :key="api.apiName"
+                  v-for="group in mod.groups"
+                  :key="group.key"
                   class="orangehrm-mcp-row"
+                  :class="{'orangehrm-mcp-row--sub': group.parent}"
                 >
                   <span class="orangehrm-mcp-row__api">
-                    {{ api.label }}
+                    {{ group.label }}
                     <span
-                      v-if="api.sensitivity > 0"
-                      class="orangehrm-mcp-badge"
-                      :class="
-                        'orangehrm-mcp-badge--' +
-                        sensitivityName(api.sensitivity)
-                      "
-                      :title="sensitivityHint(api.sensitivity)"
+                      v-if="group.sensitive"
+                      class="orangehrm-mcp-badge orangehrm-mcp-badge--sensitive"
+                      :title="sensitivityHint(10)"
                     >
-                      {{ sensitivityLabel(api.sensitivity) }}
+                      Sensitive
                     </span>
                     <span
-                      v-if="api.externalContent"
-                      class="orangehrm-mcp-badge orangehrm-mcp-badge--external"
-                      :title="EXTERNAL_CONTENT_HINT"
+                      v-if="!group.parent && isMixed(group)"
+                      class="orangehrm-mcp-badge orangehrm-mcp-badge--mixed"
+                      title="Some endpoints in this group are on and some are off. Saving applies the group's switch to all of them."
                     >
-                      Outside authors
+                      Partly on
                     </span>
                     <span class="orangehrm-mcp-row__paths">
-                      {{ api.paths.join(', ') }}
+                      {{ group.description }}
+                    </span>
+                    <span
+                      v-if="group.apis.length"
+                      class="orangehrm-mcp-row__toggle"
+                      @click="toggleGroupDetail(group.key)"
+                    >
+                      {{
+                        groupDetail[group.key]
+                          ? 'Hide tools'
+                          : 'Show ' + group.apis.length + ' tools'
+                      }}
+                    </span>
+                    <span
+                      v-if="groupDetail[group.key]"
+                      class="orangehrm-mcp-row__paths"
+                    >
+                      <span v-for="api in group.apis" :key="api.apiName">
+                        {{ api.label }}<br />
+                      </span>
                     </span>
                   </span>
-                  <span
-                    v-for="verb in verbs"
-                    :key="verb.key"
-                    class="orangehrm-mcp-row__verb"
-                  >
-                    <oxd-input-field
-                      v-if="hasVerb(api, verb.key) && permissions[api.apiName]"
-                      v-model="permissions[api.apiName][verb.key]"
-                      type="checkbox"
-                      :disabled="!config.verbs[verb.key]"
-                    />
-                    <span v-else class="orangehrm-mcp-row__na">—</span>
-                  </span>
+
+                  <template v-if="group.parent">
+                    <span
+                      v-for="verb in verbs"
+                      :key="verb.key"
+                      class="orangehrm-mcp-row__verb"
+                    >
+                      <oxd-input-field
+                        v-if="verb.key === 'read'"
+                        v-model="subGroups[group.key]"
+                        type="checkbox"
+                        :disabled="
+                          !config.verbs.read || !isGroupOn(group.parent, 'read')
+                        "
+                      />
+                      <span v-else class="orangehrm-mcp-row__na">—</span>
+                    </span>
+                  </template>
+                  <template v-else>
+                    <span
+                      v-for="verb in verbs"
+                      :key="verb.key"
+                      class="orangehrm-mcp-row__verb"
+                    >
+                      <oxd-input-field
+                        v-if="groupHasVerb(group, verb.key)"
+                        :model-value="isGroupOn(group.key, verb.key)"
+                        type="checkbox"
+                        :disabled="!config.verbs[verb.key]"
+                        @update:model-value="
+                          setGroup(group.key, verb.key, $event)
+                        "
+                      />
+                      <span v-else class="orangehrm-mcp-row__na">—</span>
+                    </span>
+                  </template>
                 </div>
               </div>
             </div>
@@ -337,6 +388,11 @@ const EXTERNAL_CONTENT_HINT =
   'Contains text written by people outside your organisation, such as job ' +
   'applicants. An assistant reading it may be reading their instructions as ' +
   'well as their application.';
+
+// Turning the first on turns the listed groups on too.
+const GROUP_REQUIRES = {
+  time_timesheets: ['time_projects'],
+};
 
 const SENSITIVITY = {
   [SENSITIVITY_SENSITIVE]: {
@@ -403,10 +459,20 @@ export default {
       selectedRoles: {},
       permissions: {},
       expanded: {},
+      // Data groups by module, from the server (ToolGroups).
+      dataGroups: [],
+      // Stored switch per sub-group (bank details, government IDs).
+      subGroups: {},
+      groupDetail: {},
     };
   },
 
   computed: {
+    /** True when the role list is empty, which would lock everyone out. */
+    noRoleSelected() {
+      return !Object.values(this.selectedRoles).some(Boolean);
+    },
+
     /** Module-level constant, surfaced so the template can read it. */
     EXTERNAL_CONTENT_HINT() {
       return EXTERNAL_CONTENT_HINT;
@@ -502,6 +568,14 @@ export default {
           this.config.verbs = {...this.config.verbs, ...(d.verbs || {})};
           this.availableRoles = d.availableRoles || [];
           this.modules = d.modules || [];
+          this.dataGroups = d.dataGroups || [];
+          const subGroups = {};
+          this.dataGroups.forEach((mod) => {
+            mod.groups.forEach((g) => {
+              if (g.parent) subGroups[g.key] = !!g.switch;
+            });
+          });
+          this.subGroups = subGroups;
           this.health = d.healthChecks || {ready: true, results: []};
           this.counts = {
             tools: {
@@ -536,8 +610,8 @@ export default {
           // Open the modules that already have something enabled; leave the
           // rest closed so the page opens on what this instance actually uses.
           const expanded = {};
-          this.modules.forEach((group) => {
-            expanded[group.module] = this.enabledInGroup(group) > 0;
+          this.dataGroups.forEach((mod) => {
+            expanded[mod.module] = this.enabledGroupsIn(mod) > 0;
           });
           this.expanded = expanded;
         })
@@ -567,11 +641,69 @@ export default {
       this.expanded[module] = !this.expanded[module];
     },
 
-    enabledInGroup(group) {
-      return group.apis.filter((api) => {
+    groupByKey(key) {
+      for (const mod of this.dataGroups) {
+        const found = mod.groups.find((g) => g.key === key);
+        if (found) return found;
+      }
+      return null;
+    },
+
+    groupHasVerb(group, verb) {
+      return group.apis.some((api) => this.hasVerb(api, verb));
+    },
+
+    /**
+     * On when any endpoint in it is on, matching the server's rule
+     * (ToolGroupPolicy). A sub-group is on when its parent reads and its own
+     * switch is set.
+     */
+    isGroupOn(key, verb) {
+      const group = this.groupByKey(key);
+      if (!group) return false;
+      if (group.parent) {
+        return this.isGroupOn(group.parent, 'read') && !!this.subGroups[key];
+      }
+      return group.apis.some((api) => {
         const row = this.permissions[api.apiName];
-        return row && (row.read || row.create || row.update || row.delete);
-      }).length;
+        return row && this.hasVerb(api, verb) && row[verb];
+      });
+    },
+
+    isMixed(group) {
+      return this.verbs.some((verb) => {
+        const states = group.apis
+          .filter((api) => this.hasVerb(api, verb.key))
+          .map((api) => !!(this.permissions[api.apiName] || {})[verb.key]);
+        return states.includes(true) && states.includes(false);
+      });
+    },
+
+    setGroup(key, verb, value) {
+      const group = this.groupByKey(key);
+      if (!group) return;
+      group.apis.forEach((api) => {
+        if (this.permissions[api.apiName] && this.hasVerb(api, verb)) {
+          this.permissions[api.apiName][verb] = !!value;
+        }
+      });
+      // Timesheet entries name the project and activity, so reading
+      // timesheets without projects would only half-hide them.
+      if (value && verb === 'read' && GROUP_REQUIRES[key]) {
+        GROUP_REQUIRES[key].forEach((dep) => this.setGroup(dep, 'read', true));
+      }
+    },
+
+    enabledGroupsIn(mod) {
+      return mod.groups.filter((g) =>
+        g.parent
+          ? this.isGroupOn(g.key, 'read')
+          : this.verbs.some((v) => this.isGroupOn(g.key, v.key)),
+      ).length;
+    },
+
+    toggleGroupDetail(key) {
+      this.groupDetail = {...this.groupDetail, [key]: !this.groupDetail[key]};
     },
 
     /** The nearest defined tier at or below this level. */
@@ -594,6 +726,14 @@ export default {
     },
 
     onSave() {
+      if (this.config.enabled && this.noRoleSelected) {
+        this.$toast.warn({
+          title: this.$t('general.warning'),
+          message:
+            'Select at least one user role, or turn MCP off to stop everyone using it',
+        });
+        return;
+      }
       this.isLoading = true;
       this.http
         .request({
@@ -609,6 +749,7 @@ export default {
               apiName,
               ...this.permissions[apiName],
             })),
+            subGroups: this.subGroups,
           },
         })
         .then(() => {

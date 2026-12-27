@@ -35,6 +35,7 @@ use OrangeHRM\Mcp\Method\PromptsListHandler;
 use OrangeHRM\Mcp\Method\ToolsCallHandler;
 use OrangeHRM\Mcp\Method\ToolsListHandler;
 use OrangeHRM\Mcp\Service\McpConfigPolicy;
+use OrangeHRM\Mcp\Service\ToolGroupPolicy;
 use OrangeHRM\Mcp\Service\McpScopeGatekeeper;
 use OrangeHRM\Mcp\Service\McpApiPermissionService;
 use OrangeHRM\Mcp\Service\McpConfigurationService;
@@ -90,9 +91,11 @@ class McpPluginConfiguration implements PluginConfigurationInterface, ConsoleCon
         $registry = new ToolRegistry();
         $this->getContainer()->set(Services::MCP_TOOL_REGISTRY, $registry);
 
-        $restDispatcher = new RestDispatcher();
         $accessPolicy = new McpConfigPolicy();
         $apiPermissions = $this->getContainer()->get(Services::MCP_API_PERMISSION_SERVICE);
+        // Shares the permission service, so the table is still read once.
+        $toolGroups = new ToolGroupPolicy($apiPermissions);
+        $restDispatcher = new RestDispatcher($toolGroups);
 
         // The generic surface is always attached: every non-restricted endpoint
         // is *available*, and the per-class permission rows decide which are
@@ -113,7 +116,7 @@ class McpPluginConfiguration implements PluginConfigurationInterface, ConsoleCon
             new PingHandler(),
             new PromptsListHandler($promptService),
             new PromptsGetHandler($promptService),
-            new ToolsListHandler($registry, $restDispatcher, $gate, $apiPermissions, $discovery),
+            new ToolsListHandler($registry, $restDispatcher, $gate, $apiPermissions, $discovery, $toolGroups),
             new ToolsCallHandler(
                 $registry,
                 $restDispatcher,
