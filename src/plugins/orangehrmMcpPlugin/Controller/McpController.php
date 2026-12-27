@@ -149,7 +149,7 @@ class McpController extends AbstractController implements PublicControllerInterf
             return $this->error(null, ErrorCode::UNAUTHENTICATED, 'Your account is not permitted to use MCP', [
                 'category' => ErrorCode::CATEGORY_AUTHORIZATION,
                 'correlation_id' => $correlationId,
-                'hint' => 'Ask an administrator to allow your role, or you specifically, under MCP Configuration.',
+                'hint' => 'Ask an administrator to allow your user role under MCP Configuration.',
             ]);
         }
 

@@ -26,6 +26,7 @@ use OrangeHRM\Framework\Http\Request as HttpRequest;
 use OrangeHRM\Framework\Http\Response as HttpResponse;
 use OrangeHRM\Mcp\JsonRpc\EnvelopeException;
 use OrangeHRM\Mcp\JsonRpc\ErrorCode;
+use OrangeHRM\Mcp\Service\ToolGroupPolicy;
 use OrangeHRM\Mcp\Traits\Service\ModuleServiceTrait;
 use Throwable;
 
@@ -77,6 +78,25 @@ class RestDispatcher
     private ?array $enabledModules = null;
 
     /**
+     * The data groups: refuses arguments and strips fields that belong to a
+     * group the administrator turned off. See ToolGroups.
+     */
+    private ?ToolGroupPolicy $groups;
+
+    public function __construct(?ToolGroupPolicy $groups = null)
+    {
+        $this->groups = $groups;
+    }
+
+    private function getToolGroupPolicy(): ToolGroupPolicy
+    {
+        if ($this->groups === null) {
+            $this->groups = new ToolGroupPolicy();
+        }
+        return $this->groups;
+    }
+
+    /**
      * Dispatch a tool call into the REST pipeline as the authenticated user.
      *
      * Takes the raw tool arguments rather than pre-split parameters, so that
@@ -94,6 +114,7 @@ class RestDispatcher
         $this->assertNotRestricted($tool);
         $this->assertModuleEnabled($tool);
         $this->assertPermitted($tool);
+        $this->getToolGroupPolicy()->assertArguments($tool, $arguments);
 
         $path = $this->expandPath($tool, $arguments);
         $params = $tool->buildParams($arguments);
@@ -133,10 +154,17 @@ class RestDispatcher
         }
 
         $decoded = json_decode((string) $httpResponse->getContent(), true);
+        $payload = is_array($decoded) ? $decoded : [];
+        $status = $httpResponse->getStatusCode();
+
+        // After RBAC, after the REST layer: only ever removes.
+        if ($status >= 200 && $status < 300) {
+            $payload = $this->getToolGroupPolicy()->filterPayload($tool, $payload);
+        }
 
         return [
-            'status' => $httpResponse->getStatusCode(),
-            'payload' => is_array($decoded) ? $decoded : [],
+            'status' => $status,
+            'payload' => $payload,
         ];
     }
 

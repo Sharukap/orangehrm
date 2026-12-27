@@ -305,3 +305,28 @@
 .orangehrm-mcp-health__detail {
   color: $oxd-interface-gray-color;
 }
+
+// Data groups
+
+.orangehrm-mcp-groups-note {
+  font-size: 0.8rem;
+  color: $oxd-interface-gray-darken-1-color;
+  margin: 0.5rem 0 1rem;
+}
+
+.orangehrm-mcp-row--sub .orangehrm-mcp-row__api {
+  padding-left: 1.5rem;
+}
+
+.orangehrm-mcp-row__toggle {
+  display: block;
+  font-size: 0.75rem;
+  color: $oxd-primary-one-color;
+  cursor: pointer;
+  margin-top: 0.25rem;
+}
+
+.orangehrm-mcp-badge--mixed {
+  background-color: $oxd-interface-gray-lighten-2-color;
+  color: $oxd-interface-gray-darken-1-color;
+}
