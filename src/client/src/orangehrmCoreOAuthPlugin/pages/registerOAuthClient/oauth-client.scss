@@ -25,3 +25,10 @@
   padding: 0;
   flex-basis: 75%;
 }
+
+// Hint under a switch row: the global hint pulls itself up under a text
+// input, which a switch row has no room for.
+.orangehrm-switch-hint {
+  margin-top: 0;
+  padding: 0 0.75rem 0.5rem;
+}

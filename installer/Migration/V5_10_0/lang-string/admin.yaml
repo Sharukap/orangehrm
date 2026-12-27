@@ -1,4 +1,7 @@
 langStrings:
   -
-    value: 'AI Assistant (requires the read-only mcp:read scope)'
+    value: 'AI Assistant Client'
     unitId: ai_assistant_client
+  -
+    value: 'Turn on for an AI assistant such as Claude. It is granted only the read-only mcp:read scope, so it can read data but never change it, and sees only what the signed-in user may see and what MCP Configuration allows.'
+    unitId: ai_assistant_client_hint

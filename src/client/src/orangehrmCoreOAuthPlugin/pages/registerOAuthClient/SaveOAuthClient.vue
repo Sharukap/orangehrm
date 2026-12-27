@@ -91,7 +91,9 @@
                 </oxd-grid-item>
               </oxd-grid>
             </oxd-grid-item>
-            <oxd-grid-item class="--offset-row-6">
+            <oxd-grid-item
+              :class="editMode ? '--offset-row-6' : '--offset-row-7'"
+            >
               <oxd-grid :cols="2" class="orangehrm-full-width-grid">
                 <oxd-grid-item class="orangehrm-field-row">
                   <oxd-text tag="p" class="orangehrm-field-label">
@@ -100,6 +102,12 @@
                   <oxd-switch-input v-model="oAuthClient.mcpAssistant" />
                 </oxd-grid-item>
               </oxd-grid>
+              <oxd-text
+                class="orangehrm-input-hint orangehrm-switch-hint"
+                tag="p"
+              >
+                {{ $t('admin.ai_assistant_client_hint') }}
+              </oxd-text>
             </oxd-grid-item>
           </oxd-grid>
         </oxd-form-row>
